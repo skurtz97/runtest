@@ -21,6 +21,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <getopt.h>
 #include <limits.h>
 #include <signal.h>
 #include <spawn.h>
@@ -687,23 +688,26 @@ cleanup:
 static void usage(void) {
     (void)fputs(
         "usage: runtest [options] [path ...]\n"
-        "  -j N          max parallel jobs (default: CPU count, up to 8)\n"
-        "  -r CMD        runner/interpreter command for test files\n"
-        "  -w CMD        wrapper prefix (e.g. \"valgrind "
+        "  -j, --jobs N          max parallel jobs (default: CPU count, up to "
+        "8)\n"
+        "  -r, --runner CMD      runner/interpreter command for test files\n"
+        "  -w, --wrapper CMD     wrapper prefix (e.g. \"valgrind "
         "--error-exitcode=1\")\n"
-        "  -e EXT        discover files ending with EXT (e.g. .sh)\n"
-        "  -k PATTERN    only run tests whose name contains PATTERN "
+        "  -e, --ext EXT         discover files ending with EXT (e.g. .sh)\n"
+        "  -k, --pattern PAT     only run tests whose name contains PAT "
         "(repeatable)\n"
-        "  -T SECONDS    per-test timeout in seconds\n"
-        "  -x            fail-fast: stop launching new tests after first "
+        "  -T, --timeout SECS    per-test timeout in seconds\n"
+        "  -x, --fail-fast       stop launching new tests after first "
         "failure\n"
-        "  -F            rerun only tests that failed in the previous run\n"
-        "  -s SUFFIX     prefer <base><SUFFIX>.exp over <base>.exp\n"
-        "  -u            update .exp golden files with actual output\n"
-        "  -t            print timing summary (slowest tests)\n"
-        "  -l            list matched tests without running them\n"
-        "  -v            verbose output (print ok and skip lines)\n"
-        "  --tap         emit TAP version 13 output\n",
+        "  -F, --rerun-failed    rerun only tests that failed in the previous "
+        "run\n"
+        "  -s, --exp-suffix SFX  prefer <base><SFX>.exp over <base>.exp\n"
+        "  -u, --update          update .exp golden files with actual output\n"
+        "  -t, --timings         print timing summary (slowest tests)\n"
+        "  -l, --list            list matched tests without running them\n"
+        "  -v, --verbose         verbose output (print ok and skip lines)\n"
+        "      --tap             emit TAP version 13 output\n"
+        "  -h, --help            show this help message\n",
         stderr);
 }
 
@@ -720,6 +724,13 @@ static bool matches_patterns(const config *cfg, const char *name) {
 /** @brief Entry point: parse options, discover tests, run in parallel, report.
  */
 int main(int argc, char **argv) {
+#ifdef __MVS__
+    if (__ae_autoconvert_state(_CVTSTATE_QUERY) == _CVTSTATE_OFF)
+        __ae_autoconvert_state(_CVTSTATE_ON);
+    const bool is_zos = true;
+#else
+    const bool is_zos = false;
+#endif
     int rc = 1;
     int devnull = -1;
     test_case *all = nullptr;
@@ -742,76 +753,106 @@ int main(int argc, char **argv) {
     if (!cfg.state_file || !*cfg.state_file)
         cfg.state_file = DEFAULT_STATE_FILE;
 
-    int argi = 1;
-    while (argi < argc && argv[argi][0] == '-') {
-        const char *arg = argv[argi];
-        if (strcmp(arg, "--") == 0) {
-            argi++;
-            break;
-        } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
+    enum : int {
+        OPT_TAP = 256,
+    };
+    static const struct option long_opts[] = {
+        {"help", no_argument, nullptr, 'h'},
+        {"jobs", required_argument, nullptr, 'j'},
+        {"runner", required_argument, nullptr, 'r'},
+        {"wrapper", required_argument, nullptr, 'w'},
+        {"ext", required_argument, nullptr, 'e'},
+        {"pattern", required_argument, nullptr, 'k'},
+        {"timeout", required_argument, nullptr, 'T'},
+        {"fail-fast", no_argument, nullptr, 'x'},
+        {"rerun-failed", no_argument, nullptr, 'F'},
+        {"exp-suffix", required_argument, nullptr, 's'},
+        {"update", no_argument, nullptr, 'u'},
+        {"timings", no_argument, nullptr, 't'},
+        {"list", no_argument, nullptr, 'l'},
+        {"verbose", no_argument, nullptr, 'v'},
+        {"tap", no_argument, nullptr, OPT_TAP},
+        {},
+    };
+#ifdef __MVS__
+    static const char optstr[] = ":hj:r:w:e:k:T:xFs:utlv";
+#else
+    static const char optstr[] = "+:hj:r:w:e:k:T:xFs:utlv";
+#endif
+
+    opterr = 0;
+    int opt;
+    while ((opt = getopt_long(argc, argv, optstr, long_opts, nullptr)) != -1) {
+        switch (opt) {
+        case 'h':
             usage();
             rc = 0;
             goto cleanup;
-        } else if (strcmp(arg, "-v") == 0) {
+        case 'v':
             cfg.verbose = true;
-            argi++;
-        } else if (strcmp(arg, "-t") == 0) {
+            break;
+        case 't':
             cfg.timings = true;
-            argi++;
-        } else if (strcmp(arg, "-x") == 0) {
+            break;
+        case 'x':
             cfg.fail_fast = true;
-            argi++;
-        } else if (strcmp(arg, "-F") == 0 ||
-                   strcmp(arg, "--rerun-failed") == 0) {
+            break;
+        case 'F':
             cfg.rerun_failed = true;
-            argi++;
-        } else if (strcmp(arg, "-u") == 0 || strcmp(arg, "--update") == 0) {
+            break;
+        case 'u':
             cfg.update_exp = true;
-            argi++;
-        } else if (strcmp(arg, "-l") == 0 || strcmp(arg, "--list") == 0) {
+            break;
+        case 'l':
             cfg.list_only = true;
-            argi++;
-        } else if (strcmp(arg, "--tap") == 0) {
+            break;
+        case OPT_TAP:
             cfg.tap = true;
-            argi++;
-        } else if (strcmp(arg, "-j") == 0 && argi + 1 < argc) {
-            if (!parse_pos_int(argv[argi + 1], &cfg.jobs)) {
+            break;
+        case 'j':
+            if (!parse_pos_int(optarg, &cfg.jobs)) {
                 (void)fprintf(stderr, "runtest: invalid -j value: %s\n",
-                              argv[argi + 1]);
+                              optarg);
                 rc = 2;
                 goto cleanup;
             }
-            argi += 2;
-        } else if (strcmp(arg, "-T") == 0 && argi + 1 < argc) {
-            if (!parse_pos_int(argv[argi + 1], &cfg.timeout_sec)) {
+            break;
+        case 'T':
+            if (!parse_pos_int(optarg, &cfg.timeout_sec)) {
                 (void)fprintf(stderr, "runtest: invalid -T value: %s\n",
-                              argv[argi + 1]);
+                              optarg);
                 rc = 2;
                 goto cleanup;
             }
-            argi += 2;
-        } else if (strcmp(arg, "-r") == 0 && argi + 1 < argc) {
-            cfg.runner = argv[argi + 1];
-            argi += 2;
-        } else if (strcmp(arg, "-w") == 0 && argi + 1 < argc) {
-            cfg.wrapper = argv[argi + 1];
-            argi += 2;
-        } else if (strcmp(arg, "-e") == 0 && argi + 1 < argc) {
-            cfg.ext = argv[argi + 1];
-            argi += 2;
-        } else if (strcmp(arg, "-s") == 0 && argi + 1 < argc) {
-            cfg.exp_suffix = argv[argi + 1];
-            argi += 2;
-        } else if (strcmp(arg, "-k") == 0 && argi + 1 < argc) {
+            break;
+        case 'r':
+            cfg.runner = optarg;
+            break;
+        case 'w':
+            cfg.wrapper = optarg;
+            break;
+        case 'e':
+            cfg.ext = optarg;
+            break;
+        case 's':
+            cfg.exp_suffix = optarg;
+            break;
+        case 'k':
             if (cfg.npatterns < MAX_PATTERNS)
-                cfg.patterns[cfg.npatterns++] = argv[argi + 1];
-            argi += 2;
-        } else {
+                cfg.patterns[cfg.npatterns++] = optarg;
+            break;
+        case ':':
+            (void)fprintf(stderr, "runtest: option -%c requires an argument\n",
+                          optopt);
+            rc = 2;
+            goto cleanup;
+        default:
             usage();
             rc = 2;
             goto cleanup;
         }
     }
+    int argi = optind;
 
     char orig_cwd[PATH_MAX];
     if (!getcwd(orig_cwd, sizeof orig_cwd)) {
@@ -891,14 +932,6 @@ int main(int argc, char **argv) {
     }
     (void)signal(SIGINT, on_signal);
     (void)signal(SIGTERM, on_signal);
-
-#ifdef __MVS__
-    if (__ae_autoconvert_state(_CVTSTATE_QUERY) == _CVTSTATE_OFF)
-        __ae_autoconvert_state(_CVTSTATE_ON);
-    const bool is_zos = true;
-#else
-    const bool is_zos = false;
-#endif
 
     char diffcmd[PATH_MAX];
     if (!find_on_path("gdiff", diffcmd, sizeof diffcmd))
@@ -1000,7 +1033,14 @@ int main(int argc, char **argv) {
                     stop_launching = true;
                 continue;
             }
-#ifndef __MVS__
+#ifdef __MVS__
+#if (__CHARSET_LIB == 1)
+            /* Tag child transcript IBM-1047 text so both EBCDIC (/bin/sh) and
+             * ASCII programs land consistently and LE converts on read-back. */
+            struct file_tag otag = {.ft_ccsid = 1047, .ft_txtflag = 1};
+            (void)fcntl(ofd, F_SETTAG, &otag);
+#endif
+#else
             (void)fcntl(ofd, F_SETFD, FD_CLOEXEC);
 #endif
             char *cargv[36];
