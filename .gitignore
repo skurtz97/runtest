@@ -1,0 +1,7 @@
+runtest
+*.o
+.runtest-failed
+build.ninja
+build.ninja.new
+.ninja_log
+.ninja_deps
