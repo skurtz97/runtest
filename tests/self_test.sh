@@ -60,8 +60,8 @@ if printf '%s\n' "$LIST" | grep -q 'fail.sh'; then
     fail "filter leaked fail.sh"
 fi
 
-# Test passing + skipped + golden tests together
-OUT=$("$RUNTEST" -v -t -k pass -k skip -k greet "$TDIR")
+# Test bundled short flags (-vt, -j2) and --option=value long flags
+OUT=$("$RUNTEST" -vt -j2 --pattern=pass --pattern=skip --pattern=greet "$TDIR")
 printf '%s\n' "$OUT" | grep -q '2 passed, 1 skipped, 0 failed' || fail "unexpected pass/skip summary: $OUT"
 
 # Test TAP output

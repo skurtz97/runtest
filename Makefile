@@ -6,7 +6,7 @@ ZCC = ibm-clang
 CSTD = -std=c23
 WARN = -Wall -Wextra -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wconversion -Wpedantic -Werror
 CPPFLAGS = -D_XOPEN_SOURCE=700
-ZCPPFLAGS = -D_XOPEN_SOURCE=600 -D_POSIX_C_SOURCE=200809L -D_ALL_SOURCE -D_EXT -D_OPEN_SYS_FILE_EXT=1 -D_OPEN_SYS_EXT=1
+ZCPPFLAGS = -D_XOPEN_SOURCE=600 -D_POSIX_C_SOURCE=200809L -D_ALL_SOURCE -D_EXT -D_OPEN_SYS_FILE_EXT=1 -D_OPEN_SYS_EXT=1 -D_XPLATFORM_SOURCE
 CFLAGS = $(CSTD) -O3 $(WARN)
 SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 LDFLAGS =
@@ -31,7 +31,7 @@ runtest-asan: runtest.c
 	$(CC) $(CPPFLAGS) $(CSTD) $(SANFLAGS) $(WARN) -o $@ runtest.c $(LDFLAGS)
 
 check: runtest
-	sh tests/self_test.sh ./runtest
+	_BPXK_AUTOCVT=ON _TAG_REDIR_OUT=txt sh tests/self_test.sh ./runtest
 
 asan: runtest-asan
 	sh tests/self_test.sh ./runtest-asan
